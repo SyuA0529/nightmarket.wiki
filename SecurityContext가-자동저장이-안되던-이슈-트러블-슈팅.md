@@ -1,23 +1,23 @@
 ## 🧠 문제 1
 
-- 세션발급을 받았지만 해당 접근이 안됨.
+- 세션발급을 받았지만 해당 접근이 안되는 문제가 발생했다.
 
 
 ### ⚠️ 에러
 
-- 로그인을 통해 세션을 발급받았고, 해당 세션Id가 담긴 쿠키를 통해 특정 리소스에 접근을 할때 403 Forbidden이 발생
+- 로그인을 통해 세션을 발급받았고, 해당 세션Id가 담긴 쿠키를 통해 특정 리소스에 접근을 할때 403 Forbidden이 반환
 
 
 ### 🔎 원인 분석
 
-- 이는 분명 해당 Authenticatin 객체가 SecurityContext에 저장이 안된 듯함.
- 
+- Authenticatin 객체가 SecurityContext에 저장이 안되어 인증/인가가 안된 듯 하다.
 
 
 ### 🛠 첫번째 해결
 
-- 로그인 flow의 시작인,  소셜로그인 완료후 해당 callback uri를 받는 CallbackFilter부터 살펴보자
-- 해당 필터는 AbstractAuthenticationProcessingFilter를 상속해서 만들었기 때문에 해당 코드의 핵심인doFilter()를 봐야한다.
+- 인증 flow의 앞단인, 소셜로그인 완료후 해당 callback uri를 받는 OAuthCallbackFilter를 살펴보기 위해선 AbstractAuthenticationProcessingFilter를 알아봐야 한다.
+- OAuthCallbackFilter를 구현할때 해당 Filter를 상속하여 구현을 했기 때문이다.
+- 아래는 AbstractAuthenticationProcessingFilter핵심인 doFilter()의 코드다.
 
 ```java
 Authentication authenticationResult = this.attemptAuthentication(request, response);
@@ -33,7 +33,7 @@ if (this.continueChainBeforeSuccessfulAuthentication) {
 this.successfulAuthentication(request, response, chain, authenticationResult);
 ```
 
-- attemptAuthentication → 성공시 successfulAuthentication을 호출한다
+- attemptAuthentication → 성공시 successfulAuthentication을 호출한다.
 
 ```java
  protected void successfulAuthentication(HttpServletRequest request, HttpServletResponse response, FilterChain chain, Authentication authResult) throws IOException, ServletException {
@@ -56,7 +56,6 @@ this.successfulAuthentication(request, response, chain, authenticationResult);
 ```
 
 - 해당 메서드에서 인증 완료된 Authentication 객체를 Security Context에 저장을 하게 된다. 
-
 - securityContextRepository의 구현체인 HttpSessionSecurityContextRepository의 saveContext를 보면
 
 ```java
@@ -196,9 +195,9 @@ protected void successfulAuthentication(
 필터의 흐름은 아래와 같다.
   1. 요청이 들어오면 `SecurityContextPersistenceFilter`가 맨 앞단에서 처리
   2. `SecurityContextRepository.loadContext()`를 호출해 SecurityContext를 세션에서 로드.
-  3. `SecurityContextHolder.setContext()`로 ThreadLocal에 올려둠.
-  4. 필터 체인 실행 (인증 로직 포함, 나의 callbackFilter가 여기서 실행 중).
-  5. 필터 체인이 끝나면 **finally**에서 `SecurityContextRepository.saveContext()`를 호출 → 세션에 `SPRING_SECURITY_CONTEXT` 속성 저장.
+  3. `SecurityContextHolder.setContext()`로 ThreadLocal에 저장.
+  4. 필터 체인 실행 (인증 로직 포함, OauthCallbackFilter가 여기서 실행 중).
+  5. 필터 체인이 끝나면 finally에서 `SecurityContextRepository.saveContext()`를 호출 → 세션에 `SPRING_SECURITY_CONTEXT` 속성 저장.
   6. ThreadLocal에서 SecurityContext 제거.
 
  
