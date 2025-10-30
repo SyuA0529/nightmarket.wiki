@@ -711,7 +711,7 @@ store.nightmarket.logging.config.LoggingAutoConfiguration
 
 이는 우리가 **CustomLogger에서 StructuredArguments를 사용**하고, **Logback JSON Encoder를 통해 로그를 JSON 형태로 변환**했기 때문에 가능한 일이다.
 
-![Access키워드로 검색한 화면](attachment:e5544c75-fff8-42e8-9f3f-9ea86423bfce:image.png)
+<img width="1800" height="700" alt="image" src="https://github.com/user-attachments/assets/67e9055e-13a1-476d-83f4-fff025ad5b6b" />
 
 Access키워드로 검색한 화면
 
@@ -733,7 +733,7 @@ event.responseHeaders.status
 
 즉, 우리가 로그를 단순 문자열로 남기는 대신 **JSON 형태로 인코딩한 이유는 Elasticsearch의 인덱싱 및 검색 기능을 최대로 활용하기 위함**이다.
 
-![Log 하나를 클릭해서 Table형태로 본 화면이다.](attachment:f055e9df-1bac-439e-9d91-b42e6ebc46d8:image.png)
+<img width="768" height="588" alt="image" src="https://github.com/user-attachments/assets/3e4141c7-4778-4a9d-9e25-2ecf668e2c66" />
 
 Log 하나를 클릭해서 Table형태로 본 화면이다.
 
@@ -743,7 +743,7 @@ Log 하나를 클릭해서 Table형태로 본 화면이다.
 
 Kibana의 **Stack Management → Index Management** 메뉴로 이동하면, 현재 Elasticsearch에 존재하는 인덱스들의 매핑 구조(mapping)를 확인할 수 있다.
 
-![index mapping 화면](attachment:95a0cea0-ffb0-417d-bc01-6db219602a8d:image.png)
+<img width="846" height="773" alt="image" src="https://github.com/user-attachments/assets/72998918-2c7f-4296-9e0a-44647bbca3f1" />
 
 index mapping 화면
 
