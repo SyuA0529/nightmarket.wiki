@@ -516,17 +516,17 @@ public int read(byte[] b) throws IOException {
 }
 
 private void writeToCache(final byte[] b, final int off, int count) throws IOException{
-			if (!this.overflow && count > 0) {
-				if (contentCacheLimit != null &&
-						count + cachedContent.size() > contentCacheLimit) {
-					this.overflow = true;
-					cachedContent.write(b, off, contentCacheLimit - cachedContent.size());
-					handleContentOverflow(contentCacheLimit);
-					return;
-				}
-				cachedContent.write(b, off, count);
-			}
+	if (!this.overflow && count > 0) {
+		if (contentCacheLimit != null &&
+				count + cachedContent.size() > contentCacheLimit) {
+			this.overflow = true;
+			cachedContent.write(b, off, contentCacheLimit - cachedContent.size());
+			handleContentOverflow(contentCacheLimit);
+			return;
 		}
+		cachedContent.write(b, off, count);
+	}
+}
 ```
 
 `ContentCachingRequestWrapper`의 내부 동작을 보면, `getInputStream().read()`가 호출될 때마다 `cachedContent.write()`를 통해 Body가 캐싱된다.
