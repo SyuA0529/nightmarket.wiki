@@ -26,6 +26,7 @@ Logstash를 통해 수신된 데이터를 저장소에 저장한다
 
 추가로 여기에 beats를 사용하여 보통 ELK 스택이라고 부른다.
 
+
 ## 2️⃣Docker-Compose를 통한 ELK 설치 및 설정
 
 보통 세 애플리케이션을 하나의 기술 스택으로 사용하기 때문에 docker-compose를 사용하여 관리하는 것이 편하다.
@@ -127,8 +128,8 @@ output {
   stdout { codec => rubydebug }
 }
 ```
-
 이렇게 파일들을 만들어 놓은뒤 `docker compose up`으로 실행을 하면 된다.
+
 
 ## 3️⃣ 실행
 
@@ -143,6 +144,7 @@ output {
 <img width="448" height="443" alt="image" src="https://github.com/user-attachments/assets/e2b798fb-8c8c-47ce-ae81-99ea061fa0da" />
 
 이렇게 화면이 뜨게 되고 우리는 `Discover` 를 통해서 저장된 데이터들을 볼 수 있다. 물론 지금은 설정이 되어있지 않아서 아무것도 없다.
+
 
 ## 4️⃣ Spring Logback ELK 연동
 
@@ -205,6 +207,16 @@ output {
         - 중요한건 **`JSON 형식으로 Encoding`**된다는 것이다.
         - Elastic Search는 저장된 데이터의 검색을 빠르게 하기위해 Indexing이란 작업을 한다. 해당 작업은 JSON을 기반으로 하기 때문에 Logstash에서 elastic search로 데이터를 보낼때 JSON형태로 보내주어야 인덱싱 작업이 수월하다.
         - 우리가 ELK 스택으로 Log 데이터를 관리하는 이유도 효율적인 모니터링을 통한 즉각 대응 이란 사실을 잊지 말자!
+- **mdc**: MDC(Mapped Diagnostic Context)
+    - MSA에서는 한 요청이 여러 서비스(예: API Gateway → Auth → Order → Payment → Inventory)를 거치며 처리된다.
+    - 각 서비스가 자체 로그를 남기면, 전체의 연관된 흐름을 보는 것이 어렵기 때문에
+    - MDC는 요청별로 `traceId`나 `spanId`같은 정보를 로그에 자동으로 포함시켜, 분산 환경에서도 요청 단위로 로그를 추적할 수 있게 해준다.
+    - 예를들어, traceId를 검색하게 되면 한 요청에 속한 모든 로그를 추적할 수 있게 된다.
+    - 우리는 MSA환경에서 ELK를 통해 로그를 수집하여 효과적인 모니터링을 하는 것이 목적이므로 해당 기술은 필수적이다.
+    - 과거에는 sleuth를 사용했지만,  springboot 2.x 이후 micrometer를 사용한다.
+        - `implementation 'org.springframework.boot:spring-boot-starter-actuator`
+        - `'implementation 'io.micrometer:micrometer-tracing-bridge-brave'`
+
 
 ## 5️⃣ Log를 찍는 곳
 
@@ -216,6 +228,7 @@ output {
     - 외부 API (FeignClient 등)
     - MQ 통신 (Kafka, RabbitMQ 등)
 3. **특이 케이스**: 서비스별 비즈니스 로그 또는 성능 로그 등 (CustomLog)
+
 
 ## 6️⃣ Log 형식
 
@@ -262,6 +275,7 @@ Request와 Response를 한번에 담는 편이 가독성이 뛰어나기 때문�
 현재는 Access와 Feign 둘다 형식이 똑같지만, 추후에 달라질 수 있기에 일단 분리를 해 두었다.
 
 나중에 Kafka도 추가할경우를 대비해 공통인 CommunicationLog(통신의 의미)로 추상화 하였다.
+
 
 ## 7️⃣ 공통 Log 진입점
 
@@ -311,6 +325,7 @@ public class CustomLogger {
 
 ELK(Stack)에서 손쉽게 검색·분석할 수 있는 **일관된 로깅 시스템**을 구축할 수 있다.
 
+
 ## 8️⃣ 로그 필터 구현(HTTP)
 
 HTTP 요청은 보통 **WAS → Filter → DispatcherServlet → Interceptor → Controller** 순으로 처리된다.
@@ -318,6 +333,7 @@ HTTP 요청은 보통 **WAS → Filter → DispatcherServlet → Interceptor →
 우리 서비스는 MSA 아키텍쳐이고,  **모든 HTTP 요청/응답을 전역적으로 로깅**하고자 했기 때문에,
 
 스프링 내부 동작 이후에만 개입하는 **Interceptor** 대신 **Filter**를 사용하기로 했다.
+
 
 ### ⚠️문제: Request/Response Body는 한 번만 읽을 수 있다
 
@@ -329,29 +345,21 @@ HTTP 요청은 보통 **WAS → Filter → DispatcherServlet → Interceptor →
 
 로그를 남기기 위해 Body를 읽어버리면 이후 로직에서 더 이상 해당 내용을 사용할 수 없게 된다.
 
-예를 들어, Filter에서 Request Body를 읽어버리면
-
-컨트롤러의 `@RequestBody`나 `HttpMessageConverter`는 더 이상 데이터를 읽을 수 없다.
+예를 들어, Filter에서 Request Body를 읽어버리면 컨트롤러의 `@RequestBody`나 `HttpMessageConverter`는 더 이상 데이터를 읽을 수 없다.
 
 ---
 
 ### ✅해결책: ContentCachingWrapper 활용
 
-이 문제를 해결하기 위해 스프링은
+이 문제를 해결하기 위해 스프링은 `ContentCachingRequestWrapper`와 `ContentCachingResponseWrapper`를 제공한다.
 
-`ContentCachingRequestWrapper`와 `ContentCachingResponseWrapper`를 제공한다.
-
-이 클래스들은 내부적으로 요청이나 응답의 Stream을 읽을 때
-
-그 내용을 **ByteArrayOutputStream 형태로 캐싱(caching)** 해둔다.
+이 클래스들은 내부적으로 요청이나 응답의 Stream을 읽을 때, 그 내용을 **ByteArrayOutputStream 형태로 캐싱(caching)** 해둔다.
 
 즉, 한 번 읽은 Body를 이후에도 `getContentAsByteArray()`로 다시 꺼내 쓸 수 있다.
 
 이를 활용하면, **이전 Filter에서 Body를 읽더라도 이후 Filter나 Controller에서 동일한 내용을 다시 사용할 수 있다.**
 
-우리 서비스는 Filter 기반으로 Access Log를 남기기 때문에,
-
-요청과 응답을 로깅하는 `AccessLogFilter` 앞단에
+우리 서비스는 Filter 기반으로 Access Log를 남기기 때문에, 요청과 응답을 로깅하는 `AccessLogFilter` 앞단에
 
 모든 요청과 응답을 `ContentCachingWrapper`로 감싸주는 별도의 Filter를 하나 더 등록했다.
 
@@ -380,13 +388,9 @@ public class ContentCachingFilter implements Filter {
 }
 ```
 
-여기서 중요한게 반드시 `copyBodyToResponse()` 를 사용해야 한다.
+여기서 중요한게 반드시 `copyBodyToResponse()` 를 사용해야 한다. `ContentCachingResponseWrapper`는 응답 데이터를 즉시 클라이언트로 전달하지 않는다.
 
-`ContentCachingResponseWrapper`는 응답 데이터를 즉시 클라이언트로 전달하지 않는다.
-
-대신 내부의 `ByteArrayOutputStream`에 임시 저장해두기 때문에,
-
-Filter에서 로그를 남긴 뒤 반드시 `copyBodyToResponse()`를 호출해야 한다.
+대신 내부의 `ByteArrayOutputStream`에 임시 저장해두기 때문에, Filter에서 로그를 남긴 뒤 반드시 `copyBodyToResponse()`를 호출해야 한다.
 
 이 메서드를 호출하지 않으면 **캐시된 응답이 실제로 클라이언트에게 전달되지 않는다.**
 
@@ -525,15 +529,11 @@ private void writeToCache(final byte[] b, final int off, int count) throws IOExc
 		}
 ```
 
-`ContentCachingRequestWrapper`의 내부 동작을 보면,
-
-`getInputStream().read()`가 호출될 때마다 `cachedContent.write()`를 통해 Body가 캐싱된다.
+`ContentCachingRequestWrapper`의 내부 동작을 보면, `getInputStream().read()`가 호출될 때마다 `cachedContent.write()`를 통해 Body가 캐싱된다.
 
 즉, **InputStream이 실제로 읽히기 전까지는 캐싱된 Body가 존재하지 않는다.**
 
-문제는 대부분의 경우 InputStream이 읽히는 시점이
-
-`@RequestBody`를 통해 `HttpMessageConverter`가 객체로 매핑할 때라는 점이다.
+문제는 대부분의 경우 InputStream이 읽히는 시점이 `@RequestBody`를 통해 `HttpMessageConverter`가 객체로 매핑할 때라는 점이다.
 
 ```java
 try {
@@ -556,13 +556,12 @@ try {
 
 이때는 `getInputStream()`을 통해 직접 한 번 읽어 캐싱을 유도해야 한다.
 
-이 과정을 거치면 `ContentCachingRequestWrapper` 내부의 `cachedContent`가 채워지고,
-
-Controller에서도 동일한 Request Body를 정상적으로 읽을 수 있다.
+이 과정을 거치면 `ContentCachingRequestWrapper` 내부의 `cachedContent`가 채워지고, Controller에서도 동일한 Request Body를 정상적으로 읽을 수 있다.
 
 단, **이 작업은 반드시 `ContentCachingRequestWrapper`로 감싸진 상태에서만 수행해야 한다.**
 
 그렇지 않으면 원본 Stream이 그대로 소비되어 이후 로직에서 Body를 읽을 수 없게 된다.
+
 
 ## 9️⃣ Feign 로깅
 
@@ -643,23 +642,16 @@ public class FeignLogger extends Logger {
     
 - 따라서 안전하게 Stream을 처리하는 해당 클래스에서 로그를 남기는 것이 좋다.
 
+
 ## 1️⃣0️⃣ Filter 등록 순서와 AutoConfiguration 적용
 
-앞서 언급했듯, Filter는 다음과 같은 순서로 실행되어야 한다.
+앞서 언급했듯, Filter는 다음과 같은 순서로 실행되어야 한다. ContentCachingWrapperFilter → AccessLogFilter
 
-ContentCachingWrapperFilter → AccessLogFilter
+`ContentCachingWrapperFilter`는 요청과 응답의 Stream을 캐싱하기 때문에, 그 이후 단계의 `AccessLogFilter`가 Body를 안전하게 읽을 수 있다.
 
-`ContentCachingWrapperFilter`는 요청과 응답의 Stream을 캐싱하기 때문에,
+만약 순서가 바뀌면, 캐싱이 이루어지지 않은 상태에서 Stream을 읽게 되어 Body가 사라지거나, 컨트롤러에서 데이터를 읽지 못하는 문제가 발생할 수 있다.
 
-그 이후 단계의 `AccessLogFilter`가 Body를 안전하게 읽을 수 있다.
-
-만약 순서가 바뀌면, 캐싱이 이루어지지 않은 상태에서 Stream을 읽게 되어
-
-Body가 사라지거나, 컨트롤러에서 데이터를 읽지 못하는 문제가 발생할 수 있다.
-
-이 순서를 보장하기 위해,
-
-`@AutoConfiguration`을 사용하여 **FilterRegistrationBean**을 명시적으로 등록했다.
+이 순서를 보장하기 위해, `@AutoConfiguration`을 사용하여 **FilterRegistrationBean**을 명시적으로 등록했다.
 
 ```java
 @AutoConfiguration
@@ -686,39 +678,135 @@ public class LoggingAutoConfiguration {
 }
 ```
 
-그런데 단순히 `@Configuration`만 선언하면,
+그런데 단순히 `@Configuration`만 선언하면, 해당 설정은 **직접 포함된 애플리케이션에만 적용**되기 때문에 전역 필터로써 사용할 수 없다.
 
-해당 설정은 **직접 포함된 애플리케이션에만 적용**된다.
+우리는 **공통 로깅 모듈**로서, 다른 애플리케이션(도메인)에서도 자동으로 이 Filter들이 적용되길 원했기 때문에 **Spring Boot의 AutoConfiguration**을 사용했다.
 
-우리는 **공통 로깅 모듈**로서,
+`LoggingAutoConfiguration`을 자동 구성 대상으로 인식시키기 위해, 아래의 파일을 생성해야 한다:
 
-다른 애플리케이션도메인)에서도 자동으로 이 Filter들이 적용되길 원했다.
-
-이를 위해 **Spring Boot의 AutoConfiguration 메커니즘**을 사용했다.
-
-`LoggingAutoConfiguration`을 자동 구성 대상으로 인식시키기 위해,
-
-다음 파일을 생성해야 한다:
-
-`src/main/resources/META-INF.spring/`
-
-`org.springframework.boot.autoconfigure.AutoConfiguration.imports` 에 아래의 내용을 넣어야한다.
+`src/main/resources/META-INF.spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 에 아래의 내용을 넣어야한다.
 
 ```java
 store.nightmarket.logging.config.LoggingAutoConfiguration 
 //해당 AutoConfiguration 클래스의 위치
 ```
 
-이 설정은 Spring Boot가 애플리케이션 구동 시
-
-해당 AutoConfiguration 클래스를 자동으로 감지하고 로드하도록 해준다.
+이 설정은 Spring Boot가 애플리케이션 구동 시 해당 AutoConfiguration 클래스를 자동으로 감지하고 로드하도록 해준다.
 
 즉, **별도의 Bean 등록 없이도 모든 애플리케이션의 HTTP 요청/응답을 전역적으로 로깅할 수 있게 된다.**
 
-만약 이 파일을 누락한다면,
-
-`LoggingAutoConfiguration`이 자동으로 로드되지 않아
-
-Filter가 전역적으로 등록되지 않는다.
+만약 이 파일을 누락한다면, `LoggingAutoConfiguration`이 자동으로 로드되지 않아 Filter가 전역적으로 등록되지 않는다.
 
 결과적으로 **“모든 HTTP 요청/응답을 전역적으로 로깅한다”는 목표를 달성할 수 없게 된다.**
+
+
+
+## 1️⃣1️⃣ Kibana 모니터링
+
+`localhost:5601`로 접속해 Kibana 화면에 들어가면, 
+
+상단 메뉴의 **Discover** 탭에서 Logstash를 통해 수집된 로그들을 조회할 수 있다.
+
+여기서 검색창에 `"Access"`라는 키워드를 입력하면, `eventType`이 `Access`로 설정된 로그들만 필터링되어 표시된다.
+
+이는 우리가 **CustomLogger에서 StructuredArguments를 사용**하고, **Logback JSON Encoder를 통해 로그를 JSON 형태로 변환**했기 때문에 가능한 일이다.
+
+![Access키워드로 검색한 화면](attachment:e5544c75-fff8-42e8-9f3f-9ea86423bfce:image.png)
+
+Access키워드로 검색한 화면
+
+---
+
+### ✅JSON 구조화의 이유
+
+하나의 로그를 클릭하면 Kibana에서 Table 형태(필드별 계층 구조)로 상세 데이터를 볼 수 있다.
+
+예를 들어, 아래와 같은 형태로 필드가 트리 구조로 표현된다:
+
+```
+event.requestHeaders.content-type
+event.requestHeaders.user-agent
+event.responseHeaders.status
+```
+
+이처럼 Elasticsearch는 **JSON 문서의 중첩 구조를 그대로 인덱싱**하기 때문에, `event.requestHeaders.*`와 같이 계층적으로 데이터를 탐색하고 검색할 수 있다.
+
+즉, 우리가 로그를 단순 문자열로 남기는 대신 **JSON 형태로 인코딩한 이유는 Elasticsearch의 인덱싱 및 검색 기능을 최대로 활용하기 위함**이다.
+
+![Log 하나를 클릭해서 Table형태로 본 화면이다.](attachment:f055e9df-1bac-439e-9d91-b42e6ebc46d8:image.png)
+
+Log 하나를 클릭해서 Table형태로 본 화면이다.
+
+---
+
+### ⚠️인덱스 매핑(Index Mapping) 주의사항
+
+Kibana의 **Stack Management → Index Management** 메뉴로 이동하면, 현재 Elasticsearch에 존재하는 인덱스들의 매핑 구조(mapping)를 확인할 수 있다.
+
+![index mapping 화면](attachment:95a0cea0-ffb0-417d-bc01-6db219602a8d:image.png)
+
+index mapping 화면
+
+이 매핑은 **Logstash가 로그 데이터를 처음 수집할 때 자동으로 생성**된다.
+
+즉, Logstash가 전송한 JSON 구조를 보고 Elasticsearch가 각 필드의 타입(`keyword`, `text`, `long`, `object` 등)을 **자동으로 추론**해 매핑 테이블을 만든다.
+
+문제는 여기서 발생한다 
+
+- 로그 구조(필드명 또는 타입)가 변경되면, 기존 매핑과 새 데이터의 구조가 맞지 않게 된다.
+- Elasticsearch는 기존 매핑에 없는 필드나 타입이 충돌하는 데이터는 자동으로 인덱싱하지 않고 드랍(drop)한다.
+- 즉, Logstash → Elasticsearch 전송 자체는 성공하더라도, **매핑 불일치로 인해 Kibana에 로그가 표시되지 않을 수 있다.**
+
+---
+
+### 🛠️ 매핑 변경 시 대처 방법
+
+만약 로그 구조를 변경했다면, 반드시 다음 단계를 수행해야 한다:
+
+1. **기존 인덱스 삭제**
+    
+    ```
+    DELETE logstash-* //적용해 놓은 이름 마다 다르다. 필자의 경우 my-logs-* 이다.
+    ```
+    
+    (혹은 `logstash-2025.10.30`처럼 날짜 기반 인덱스만 부분 삭제)
+    
+2. **Logstash 재시작 또는 새로운 인덱스 생성**
+    - 새로운 로그가 유입되면 Elasticsearch가 다시 구조를 분석해 새로운 매핑을 자동 생성한다.
+3. **Kibana Index Pattern 갱신**
+    - Kibana의 “Index Pattern” 화면에서 “Refresh field list”를 클릭하면 새 매핑 구조가 반영된다.
+
+---
+
+### 매핑을 직접 정의
+
+자동 매핑(dynamic mapping)은 편리하지만, 운영 환경에서는 **매핑 충돌로 로그 누락이 발생하기 쉬움**.
+
+이를 방지하기 위해 Elasticsearch에서는 명시적 매핑(Explicit Mapping)을 미리 정의할 수 있다.
+
+예를 들어, `access-log-template.json`을 다음과 같이 작성해 매핑을 고정할 수 있다:
+
+```json
+{
+  "index_patterns": ["logstash-*"],
+  "mappings": {
+    "properties": {
+      "event": {
+        "properties": {
+          "uri": { "type": "keyword" },
+          "status": { "type": "integer" },
+          "requestHeaders": { "type": "object", "enabled": true },
+          "responseTimeMs": { "type": "long" }
+        }
+      }
+    }
+  }
+}
+
+```
+
+이렇게 하면 Elasticsearch가 로그 구조를 바꿔도 자동으로 새로운 매핑을 생성하지 않으며,
+
+**예상치 못한 인덱싱 충돌이나 로그 누락을 방지**할 수 있다.
+
+---
