@@ -396,49 +396,34 @@ https://github.com/SyuA0529/nightmarket/wiki/SecurityContext%EA%B0%80-%EC%9E%90%
 
 ### 세션 발급 과정 흐름
 
-1. HTTP 요청 (로그인 요청)                                        
-
-2. SessionRepositoryFilter (Spring Session)                  
-    - 쿠키 확인 → JSESSIONID 없음
-    - request.getSession(false) → null                      
-
-                            
-3. SecurityContextPersistenceFilter       
-    - SecurityContextRepository.loadContext() 호출
-    - session = request.getSession(false)
-    - session == null
-    - 빈 SecurityContext 생성
-    - SecurityContextHolder.setContext(emptyContext)
-      → ThreadLocal에 저장     
 
 
-4. Filter 인증 과정                                    
-    - Authentication auth = authenticate(...)               
-    - SecurityContextHolder.getContext()                   
-           .setAuthentication(auth);                         
+Filter 인증을 통해 Authentication을 SecurityContextHolder에 저장                                    
+- Authentication auth = authenticate(...)               
+- SecurityContextHolder.getContext().setAuthentication(auth);                         
                                                               
-5. SecurityContextPersistenceFilter           
-    - SecurityContextRepository.saveContext() 호출
-    - session = request.getSession(true)
-        - 세션이 없으면 새로 생성!
-    - ThreadLocal의 SecurityContext 가져오기
-    - session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
-        - HttpSession에 저장 (메모리)
-    - SecurityContextHolder.clearContext()
-        - ThreadLocal 정리                                                                ↓
+SecurityContextPersistenceFilter           
+- SecurityContextRepository.saveContext() 호출
+- session = request.getSession(true)
+    - 세션이 없으면 새로 생성!
+- ThreadLocal의 SecurityContext 가져오기
+- session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
+    - HttpSession에 저장 (메모리)
+- SecurityContextHolder.clearContext()
+    - ThreadLocal 정리                                                                
 
-6. SessionRepositoryFilter                 
-     - HttpSession의 변경사항 감지                               
-     - session.getAttribute("SPRING_SECURITY_CONTEXT") 읽기    
-     - RedisSerializer로 직렬화:                                
-        SecurityContextImpl 객체 → JSON 문자열                   
-        - Redis에 저장:                                           
-          HSET spring:session:sessions:{id}                       
-             sessionAttr:SPRING_SECURITY_CONTEXT                
-             "{@class:SecurityContextImpl,...}"                 
-        - 브라우저에 JSESSIONID 쿠키 설정                           
+SessionRepositoryFilter                 
+ - HttpSession의 변경사항 감지                               
+ - session.getAttribute("SPRING_SECURITY_CONTEXT") 읽기    
+ - RedisSerializer로 직렬화:                                
+   SecurityContextImpl 객체 → JSON 문자열                   
+    - Redis에 저장:                                           
+      HSET spring:session:sessions:{id}                       
+         sessionAttr:SPRING_SECURITY_CONTEXT                
+         "{@class:SecurityContextImpl,...}"                 
+    - 브라우저에 JSESSIONID 쿠키 설정                           
                             ↓
-7. HTTP 응답 (Set-Cookie: JSESSIONID=...)    
+HTTP 응답 (Set-Cookie: JSESSIONID=...)    
 
 ### 세션 레디스 설정 
 ```
