@@ -3,13 +3,14 @@
         <details>
         <summary> 구현기 </summary>
         <ul>
-            <li><a href="https://lucas.codesquad.kr/main/">토글 tmp</a></li>
+            <li><a href="https://github.com/SyuA0529/nightmarket/wiki/%EC%9D%B8%EC%A6%9D-%EB%B0%8F-%EC%9D%B8%EA%B0%80-Oauth2.0---Redis-Session-%EB%8F%84%EC%9E%85">Spring-Security + OAuth2.0 + Session Redis 도입기</a></li>
+            <li><a href="https://github.com/SyuA0529/nightmarket/wiki/LogFilter-%EA%B5%AC%ED%98%84-%EB%B0%8F-ELK-%EC%97%B0%EB%8F%99">로그 필터 구현 및 ELK 도입기</a></li>
         </ul>
         </details>
         <details>
         <summary> 이슈 해결 </summary>
         <ul>
-            <li><a href="https://lucas.codesquad.kr/main/">토글 tmp</a></li>
+            <li><a href="https://github.com/SyuA0529/nightmarket/wiki/Redis-%EC%A7%81%EB%A0%AC%ED%99%94-%EC%9D%B4%EC%8A%88-%ED%8A%B8%EB%9F%AC%EB%B8%94-%EC%8A%88%ED%8C%85">Redis 직렬화 문제 해결</a></li>
         </ul>
         </details>
     </ul>
