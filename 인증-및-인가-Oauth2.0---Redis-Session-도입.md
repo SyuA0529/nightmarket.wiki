@@ -1,4 +1,4 @@
-# 사용한 기술 설명
+# 🔎 사용한 기술 설명
 
 night market의 인증 기능은 Spring-Security + OAuth2.0 + Redis Session을 활용하여 구현했습니다.
 
@@ -28,11 +28,14 @@ night market의 인증 기능은 Spring-Security + OAuth2.0 + Redis Session을 �
 - SpringBoot 3.5.4
 - SpringSecurity 6.5.2
 
-인증 부분은 크게 두가지 흐름으로 나눌 수 있습니다.
-1. Oauth2.0을 통한 인증을 통해 해당 사용자에게 세션을 발급
-2. 해당 세션을 인증/인가 하는 부분
+인증 부분은 크게 세가지 흐름으로 나눌 수 있습니다.
+1. Oauth2.0을 통한 인증
+2. 인증된 사용자에게 세션을 발급
+3. 해당 세션을 통해 인증/인가 하는 부분
 
 추가로 작성시점으로 구글로그인만 구현이 되었기 때문에 이를 예시로 설명하겠습니다.
+
+# 1️⃣ OAuth2.0 인증
 
 ## Spring Security의 인증 흐름
 기본적으로 Spring Security는 아래와 같은 흐름을 통해 사용자 인증을 하게 됩니다.
@@ -384,3 +387,10 @@ sequenceDiagram
     Note over Handler: 성공 URL로 리디렉션
 
     Handler->>Client: 18. 성공 URL로 리디렉션
+```
+
+# 2️⃣ 세션 발급
+
+
+# 3️⃣ 세션 인증 및 인가
+앞에서 인증을 통해 세션을 발급하는 과정에 대해서 알아보았습니다.
