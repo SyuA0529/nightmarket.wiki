@@ -393,5 +393,82 @@ sequenceDiagram
 https://github.com/SyuA0529/nightmarket/wiki/SecurityContext%EA%B0%80-%EC%9E%90%EB%8F%99%EC%A0%80%EC%9E%A5%EC%9D%B4-%EC%95%88%EB%90%98%EB%8D%98-%EC%9D%B4%EC%8A%88-%ED%8A%B8%EB%9F%AC%EB%B8%94-%EC%8A%88%ED%8C%85
 해당 글을 같이 읽어 주시면 더 좋습니다!
 
+### 세션 발급 과정 흐름
+
+1. HTTP 요청 (로그인 요청)                                        
+
+2. SessionRepositoryFilter (Spring Session)                  
+    - 쿠키 확인 → JSESSIONID 없음
+    - request.getSession(false) → null                      
+
+                            
+3. SecurityContextPersistenceFilter       
+    - SecurityContextRepository.loadContext() 호출
+    - session = request.getSession(false)
+    - session == null
+    - 빈 SecurityContext 생성
+    - SecurityContextHolder.setContext(emptyContext)
+      → ThreadLocal에 저장     
+
+
+4. Filter 인증 과정                                    
+    - Authentication auth = authenticate(...)               
+    - SecurityContextHolder.getContext()                   
+           .setAuthentication(auth);                         
+                                                              
+5. SecurityContextPersistenceFilter           
+    - SecurityContextRepository.saveContext() 호출
+    - session = request.getSession(true)
+        - 세션이 없으면 새로 생성!
+    - ThreadLocal의 SecurityContext 가져오기
+    - session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
+        - HttpSession에 저장 (메모리)
+    - SecurityContextHolder.clearContext()
+        - ThreadLocal 정리                                                                ↓
+
+6. SessionRepositoryFilter                 
+     - HttpSession의 변경사항 감지                               
+     - session.getAttribute("SPRING_SECURITY_CONTEXT") 읽기    
+     - RedisSerializer로 직렬화:                                
+        SecurityContextImpl 객체 → JSON 문자열                   
+        - Redis에 저장:                                           
+          HSET spring:session:sessions:{id}                       
+             sessionAttr:SPRING_SECURITY_CONTEXT                
+             "{@class:SecurityContextImpl,...}"                 
+        - 브라우저에 JSESSIONID 쿠키 설정                           
+                            ↓
+7. HTTP 응답 (Set-Cookie: JSESSIONID=...)    
+
+### 세션 레디스 설정 
+```
+spring:
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  session:
+    store-type: redis
+    redis.namespace: spring:session
+```
+
+### 🍪 쿠키 보안 설정
+
+```
+server:
+  servlet:
+    session:
+      cookie:
+        path: /
+        name: JSESSIONID #cookie의 이름
+        http-only: true 
+        secure: true #테스트시엔 false
+        same-site: strict #테스트시엔 none
+      timeout: 3600
+```
+
+앞으로 사용자는 전달받은 쿠키를 통해 세션 인증/인가 과정을 수행할 수 있다.
+
+
+
 # 3️⃣ 세션 인증 및 인가
 앞에서 인증을 통해 세션을 발급하는 과정에 대해서 알아보았습니다.
