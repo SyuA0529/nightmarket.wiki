@@ -252,7 +252,7 @@ https://docs.spring.io/spring-security/reference/servlet/authentication/session-
 <br>
 
 - 기존의 SecurityContextPersistenceFilter는 요청마다 SecurityContext 자동으로 객체를 생성, 저장, 조회를 했다면
-- ecurityContextHolderFilter는 저장을 할때 명시적으로 repository.save()를 해주어야한다.
+- SecurityContextHolderFilter는 저장을 할때 명시적으로 repository.save()를 해주어야한다.
 - 그래서 자동으로 원하던 흐름에서 SecurityContext가 자동저장이 안되던 것이었다.
 
 ```java
