@@ -459,11 +459,186 @@ protected void doFilterInternal(HttpServletRequest request, HttpServletResponse 
 
 ## 처리 흐름
 
-1. 요청을 받으면, `SessionRepositoryFilter`가 요청을 `SessionRepositoryRequestWrapper`로 래핑하고 체인에 전달.
+1. 요청을 받으면, `SessionRepositoryFilter`가 요청을 `SessionRepositoryRequestWrapper`로 래핑하고 체인에 전달합니다.
 2. 필터 체인 실행 (예: Spring Security 필터 체인)
     - Spring Security 필터는 인증을 처리하고 인증 결과를 `SecurityContextHolder` (ThreadLocal)에 저장합니다.
     - 인증 과정에서 `request.getSession()`을 호출하면 Wrapper에 의해 외부저장소(Redis)에서 세션을 반환(또는 새로 생성)합니다.
-3. 필터 체인 종료 → `SessionRepositoryFilter`의 `finally` 블록에서 `wrappedRequest.commitSession()` 호출하여 세션을 외부 저장소에 저장(또는 갱신).
+3. 필터 체인 종료 → `SessionRepositoryFilter`의 `finally` 블록에서 `wrappedRequest.commitSession()` 호출하여 세션을 외부 저장소에 저장(또는 갱신)합니다.
 4. 응답
 
+## 최종 세션 발급 과정
+
+1. 인증 Filter를 통해 Authentication을 SecurityContextHolder에 저장
+    - Authentication auth = authenticate(...)
+    - SecurityContextHolder.getContext().setAuthentication(auth);
+2. SecurityContextHolderFilter
+    - session = request.getSession(false)
+    - session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
+    - session 저장(Wrapper로 인한 RedisSession)
+3. SessionRepositoryFilter
+    - session.getAttribute("SPRING_SECURITY_CONTEXT")
+    - RedisSerializer로 직렬화: SecurityContextImpl 객체 → JSON 문자열
+    - Redis에 저장
+4. HTTP 응답 (Set-Cookie: JSESSIONID=...)
+
+## 🍪 쿠키 보안 설정
+
+세션을 발급하면, 브라우저(사용자)에게 Set-Cookie를 통해 Session ID 값을 전달하고 이를 통해 인증/인가를 하기 때문에 쿠키 관련설정도 중요합니다.
+ 
+```yaml
+server:
+  servlet:
+    session:
+      cookie:
+        path: 
+        name: JSESSIONID 
+        http-only: true 
+        secure: true 
+        same-site: lax
+      timeout: 3600
+```
+
+- http-only: 브라우저에서 쿠키에 JavaScript 접근을 제한하여 XSS 공격을 방지하기 위한 목적
+- secure : 쿠키가 HTTPS(암호화) 연결을 통해서만 전송되도록 설정
+- same-site : 
+    - Strict: 반드시 같은 도메인에서만 사용 가능 (하위 도메인 포함)
+    - Lax: 같은 도메인에서만 사용 가능하지만, 유저가 링크를 클릭해서 접속하거나 하는 경우(외부링크)에는 다른 도메인에서도 사용 가능 (기본 값)
+    - None: 다른 도메인에서도 사용 가능. 단, Secure 옵션과 함께 사용해야 한다.
+
+
+여기서 도메인의 경우 우리는 분리가 되어있으므로 해당 설정대신
+```java
+@Bean
+public CookieSerializer cookieSerializer() {
+	DefaultCookieSerializer serializer = new DefaultCookieSerializer();
+	serializer.setCookieName("JSESSIONID");
+	serializer.setCookiePath("/");
+	serializer.setDomainNamePattern("^.+?\\.(\\w+\\.[a-z]+)$");
+	return serializer;
+}
+```
+`CookieSerializer`설정하여 정규표현식으로 동적으로 처리합니다.
+- api.example.com   → example.com      → .example.com
+- www.example.com   → example.com      → .example.com
+
+물론 다른 설정도 CookieSerializer를 통해서 구현해도 상관없습니다.
+
 # 3️⃣ 세션 인증 및 인가
+
+세션 인증/인가의 경우 세션 저장 흐름을 역순으로 생각하면 이해하기 쉽습니다.
+
+## 세션 인증/인가 흐름
+
+1. HTTP 요청 (Cookie: JSESSIONID=xxx)
+
+2. SessionRepositoryFilter
+    - 쿠키에서 JSESSIONID 추출 → Base64 디코딩 → session-id
+    - Redis 조회 (spring:session:UUID)
+    - RedisSerializer로 역직렬화: JSON → 객체
+    - HttpSession 객체 생성 (세션 복원)
+
+3. SecurityContextHolderFilter
+    - SecurityContextRepository.loadContext() 호출
+    - session.getAttribute("SPRING_SECURITY_CONTEXT")
+    - SecurityContextImpl 객체 반환 
+    - SecurityContextHolder.setContext(loadedContext)
+    - ThreadLocal에 저장
+
+4. 인증 필터 체인
+    - SecurityContextHolder의 인증 정보 확인으로 인증
+
+그런데 우리는 이 과정을 요청마다 매번 반복을 해야하고, 이를 각 API 마다 구현을 하면 중복, 책임분리 등의 문제가 발생하기 때문에
+Interceptor를 통해 요청마다 해당 과정을 수행하도록 구현하기로 했습니다.
+
+```java
+@Slf4j
+@Component
+public class AuthorizationInterceptor implements HandlerInterceptor {
+
+	private static final String SESSION_KEY = "SPRING_SECURITY_CONTEXT";
+	private static final ObjectMapper objectMapper = new ObjectMapper();
+
+	@Override
+	public boolean preHandle(HttpServletRequest request,
+		HttpServletResponse response,
+		Object handler) throws Exception {
+
+		if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+			response.setStatus(HttpServletResponse.SC_OK);
+			return false;
+		}
+
+		HttpSession session = request.getSession(false);
+		if (session == null) {
+			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+			log.info("session");
+			return false;
+		}
+
+		Object sessionAttr = session.getAttribute(SESSION_KEY);
+		if (sessionAttr == null) {
+			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+			log.info("securityContext");
+			return false;
+		}
+
+		try {
+			String jsonString = objectMapper.writeValueAsString(sessionAttr);
+
+			JsonNode root = objectMapper.readTree(jsonString);
+			JsonNode authNode = root.path("authentication");
+
+			if (authNode.isMissingNode()) {
+				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+				log.info("authNode");
+				return false;
+			}
+
+			JsonNode principalNode = authNode.path("principal");
+			String userId;
+
+			if (principalNode.isTextual()) {
+				userId = principalNode.asText();
+			} else {
+				userId = principalNode.path("id").asText(null);
+			}
+
+			String role = null;
+			JsonNode authorities = authNode.path("authorities");
+
+			if (authorities.isArray() && !authorities.isEmpty()) {
+				for (JsonNode auth : authorities) {
+					if (auth.has("authority")) {
+						role = auth.path("authority").asText(null);
+						break;
+					}
+				}
+			}
+
+			if (userId == null) {
+				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+				log.info("Not Exists UserId");
+				return false;
+			}
+
+			if (!"ROLE_BUYER".equals(role)) {
+				response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+				log.info("Role is Not Buyer");
+				return false;
+			}
+
+			request.setAttribute("USER_SESSION", new UserSession(userId, role));
+			return true;
+
+		} catch (Exception e) {
+			log.error("Error processing security context", e);
+			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+			response.setContentType("application/json");
+			response.getWriter().write("{\"error\":\"Internal server error\"}");
+			return false;
+		}
+	}
+
+}
+```
+
