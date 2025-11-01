@@ -433,8 +433,9 @@ spring:
       host: localhost
       port: 6379
   session:
-    store-type: redis
-    redis.namespace: spring:session
+    store-type: redis # 세션 저장소를 지정합니다.
+    redis:
+      namespace: spring:session # 세션을 저장하는 데 사용되는 키의 네임스페이스를 지정합니다.
 ```
 
 ### 🍪 쿠키 보안 설정
@@ -444,12 +445,12 @@ server:
   servlet:
     session:
       cookie:
-        path: /
-        name: JSESSIONID #cookie의 이름
-        http-only: true 
-        secure: true #테스트시엔 false
-        same-site: strict #테스트시엔 none
-      timeout: 3600
+        path: / # 적용될 URL 경로를 나타냅니다. 예를 들어, path를 "/"로 설정하면 해당 도메인의 모든 경로에서 쿠키가 사용될 수 있습니다.
+        name: JSESSIONID # 이름을 지정합니다.
+        http-only: true # 브라우저에서 해당 쿠키에 대한 JavaScript 접근을 제한합니다. 이를 통해 XSS 공격을 방지할 수 있습니다.
+        secure: true # 쿠키가 HTTPS(SSL/TLS) 연결을 통해서만 전송되어야 함을 나타냅니다. 즉, HTTPS로 암호화된 연결에서만 쿠키가 전송되어야 합니다.
+        domain: night.com # 유효 도메인을 지정합니다. 예를 들어, domain을 "zum.com"으로 설정하면 해당 도메인과 그 서브도메인에서 쿠키가 유효합니다.
+      timeout: 3600 # 세션의 유효 시간을 지정합니다. 단위는 초입니다.
 ```
 
 http-only : XSS 방어
