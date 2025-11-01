@@ -452,9 +452,9 @@ protected void doFilterInternal(HttpServletRequest request, HttpServletResponse 
 ## Wrapper로 감싸는 이유
 
 - `HttpServletRequest.getSession()` 같은 세션 관련 API 호출을 오버라이드 하여
-- Wrapper 내부에서 `getSession()` 호출 시, 기존 WAS의 메커니즘(HttpSession) 대신 외부 저장소**(SessionRepository)** 에서 세션 CRUD 작업을 수행합니다.
-- 즉, 기존 `HttpSession` 인터페이스는 그대로 사용하고, 실제로는 Redis 기반 세션을 사용하게 된다.
-- 내부에서는 `SessionRepository`(예: `RedisIndexedSessionRepository`)가 실제로 세션 CRUD 작업을 수행합니다.
+- Wrapper 내부에서 `getSession()` 호출 시, 기존 WAS의 HttpSession 대신 외부 저장소(SessionRepository) 에서 세션 CRUD 작업을 수행합니다.
+- 즉, 기존 `HttpSession` 인터페이스는 그대로 사용하고, 실제로는 외부저장소(Redis) 기반 세션을 사용하게 됩니다.
+- 내부에 존재하는 `SessionRepository`(예: `RedisIndexedSessionRepository`)가 실제로 세션 CRUD 작업을 수행합니다.
 
 
 ## 처리 흐름
