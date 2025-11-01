@@ -394,36 +394,25 @@ https://github.com/SyuA0529/nightmarket/wiki/SecurityContext%EA%B0%80-%EC%9E%90%
 
 해당 글을 같이 읽어 주시면 더 좋습니다!
 
-### 세션 발급 과정 흐름
+앞에서 구현한 인증 로직은 MSA구조(모든 도메인)에 전역적으로 사용이 가능한 세션을 발급하는 것이 목적입니다. 즉, 세션 발급기의 역할을 합니다.
 
+그런데 기본적으로 발급한 `HttpSession`은 로컬 메모리에 저장되기 때문에 MSA 환경에서는 세션 동기화 문제가 발생할 수 밖에 없습니다.
 
+그래서 해당 문제를 해결을 위해 세션 클러스터링 라이브러리 중 하나인 Spring Session:Redis를 활용하기로 결정했습니다.
 
-Filter 인증을 통해 Authentication을 SecurityContextHolder에 저장                                    
-- Authentication auth = authenticate(...)               
-- SecurityContextHolder.getContext().setAuthentication(auth);                         
-                                                              
-SecurityContextPersistenceFilter           
-- SecurityContextRepository.saveContext() 호출
-- session = request.getSession(true)
-    - 세션이 없으면 새로 생성!
-- ThreadLocal의 SecurityContext 가져오기
-- session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
-    - HttpSession에 저장 (메모리)
-- SecurityContextHolder.clearContext()
-    - ThreadLocal 정리                                                                
+**Spring Session**은 `HttpSession`을 외부 공통 저장소(예: Redis)로 옮겨 세션을 공유하도록 해주는 라이브러리입니다.
 
-SessionRepositoryFilter                 
- - HttpSession의 변경사항 감지                               
- - session.getAttribute("SPRING_SECURITY_CONTEXT") 읽기    
- - RedisSerializer로 직렬화:                                
-   SecurityContextImpl 객체 → JSON 문자열                   
-    - Redis에 저장:                                           
-      HSET spring:session:sessions:{id}                       
-         sessionAttr:SPRING_SECURITY_CONTEXT                
-         "{@class:SecurityContextImpl,...}"                 
-    - 브라우저에 JSESSIONID 쿠키 설정                           
-                            ↓
-HTTP 응답 (Set-Cookie: JSESSIONID=...)    
+해당 라이브러리는 추가적인 클러스터링 작업 없이 세션이 여러 인스턴스 간에 일관되게 사용 가능하다는 장점 때문에 사용했습니다.
+
+# Spring Session
+
+> Spring Session은 HttpSession 인터페이스는 그대로 유지하면서 요청을 Wrapper로 감싸 세션 접근을 가로채고, 실제 세션 데이터를 Redis 같은 외부 저장소에 읽고 쓰도록 만들어 여러 인스턴스에서 세션을 공유하게 하는 라이브러리다.
+> 
+
+## 설정
+
+의존성: `org.springframework.session:spring-session-data-redis`
+yml 파일 설정 혹은 `@EnableSpringHttpSession`사용을 하면 Spring이 AutoConfiguration을 통해 `springSessionRepositoryFilter` 빈을 등록합니다.
 
 ### 세션 레디스 설정 
 ```
@@ -438,6 +427,72 @@ spring:
       namespace: spring:session # 세션을 저장하는 데 사용되는 키의 네임스페이스를 지정합니다.
 ```
 
+## SessionRepositoryFilter
+
+```java
+protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
+    request.setAttribute(SESSION_REPOSITORY_ATTR, this.sessionRepository);
+    SessionRepositoryFilter<S>.SessionRepositoryRequestWrapper wrappedRequest = new SessionRepositoryRequestWrapper(request, response);
+    SessionRepositoryFilter<S>.SessionRepositoryResponseWrapper wrappedResponse = new SessionRepositoryResponseWrapper(wrappedRequest, response);
+
+    try {
+        filterChain.doFilter(wrappedRequest, wrappedResponse);
+    } finally {
+        wrappedRequest.commitSession();
+    }
+
+}
+```
+
+- `HttpServletRequest` 를 **`SessionRepositoryRequestWrapper`**(및 ResponseWrapper)로 래핑하여 다음 필터로 넘깁니다.
+- 필터 체인이 모두 실행된 뒤(또는 예외 발생 시에도) 최종적으로 `commitSession()`을 호출해 SessionRepository(=Redis 등)에 세션을 저장합니다.
+- 인증의 경우 다른 SecurityFilterChain등에서 처리하고 해당 Filter는 세션 조회/저장 만 책임집니다.
+
+
+## Wrapper로 감싸는 이유
+
+- `HttpServletRequest.getSession()` 같은 세션 관련 API 호출을 오버라이드 하여
+- Wrapper 내부에서 `getSession()` 호출 시, 기존 WAS의 메커니즘(HttpSession) 대신 외부 저장소**(SessionRepository)** 에서 세션 CRUD 작업을 수행합니다.
+- 즉, 기존 `HttpSession` 인터페이스는 그대로 사용하고, 실제로는 Redis 기반 세션을 사용하게 된다.
+- 내부에서는 `SessionRepository`(예: `RedisIndexedSessionRepository`)가 실제로 세션 CRUD 작업을 수행합니다.
+
+
+## 처리 흐름
+
+1. 요청을 받으면, `SessionRepositoryFilter`가 요청을 `SessionRepositoryRequestWrapper`로 래핑하고 체인에 전달.
+2. 필터 체인 실행 (예: Spring Security 필터 체인)
+    - Spring Security 필터는 인증을 처리하고 인증 결과를 `SecurityContextHolder` (ThreadLocal)에 저장합니다.
+    - 인증 과정에서 `request.getSession()`을 호출하면 Wrapper에 의해 외부저장소(Redis)에서 세션을 반환(또는 새로 생성)합니다.
+3. 필터 체인 종료 → `SessionRepositoryFilter`의 `finally` 블록에서 `wrappedRequest.commitSession()` 호출하여 세션을 외부 저장소에 저장(또는 갱신).
+4. 응답
+
+
+
+
+
+### 세션 발급 과정 흐름
+
+1. 인증 Filter를 통해 Authentication을 SecurityContextHolder에 저장                                    
+    - Authentication auth = authenticate(...)               
+    - SecurityContextHolder.getContext().setAuthentication(auth);                         
+                                                              
+2. SecurityContextPersistenceFilter(SecurityContext 저장에 대한 책임을 지는 필터)           
+    - SecurityContextRepository.saveContext() 호출
+    - session = request.getSession(true) (세션이 없으면 새로 생성)
+    - ThreadLocal의 SecurityContext 가져오기
+    - session.setAttribute("SPRING_SECURITY_CONTEXT", securityContext)
+    - HttpSession에 저장 (메모리)
+    - SecurityContextHolder.clearContext()
+    - ThreadLocal 정리                                                                
+
+3. SessionRepositoryFilter                 
+    - HttpSession의 변경사항 감지                               
+    - session.getAttribute("SPRING_SECURITY_CONTEXT")    
+    - RedisSerializer로 직렬화: SecurityContextImpl 객체 → JSON 문자열                   
+    - Redis에 저장                                          
+ 
+4. HTTP 응답 (Set-Cookie: JSESSIONID=...)    
+
 ### 🍪 쿠키 보안 설정
 
 ```
@@ -449,17 +504,12 @@ server:
         name: JSESSIONID # 이름을 지정합니다.
         http-only: true # 브라우저에서 해당 쿠키에 대한 JavaScript 접근을 제한합니다. 이를 통해 XSS 공격을 방지할 수 있습니다.
         secure: true # 쿠키가 HTTPS(SSL/TLS) 연결을 통해서만 전송되어야 함을 나타냅니다. 즉, HTTPS로 암호화된 연결에서만 쿠키가 전송되어야 합니다.
-        domain: night.com # 유효 도메인을 지정합니다. 예를 들어, domain을 "zum.com"으로 설정하면 해당 도메인과 그 서브도메인에서 쿠키가 유효합니다.
+        domain: nightmarket.com # 유효 도메인을 지정합니다. 예를 들어, domain을 "nightmarket.com"으로 설정하면 해당 도메인과 그 서브도메인에서 쿠키가 유효합니다.
       timeout: 3600 # 세션의 유효 시간을 지정합니다. 단위는 초입니다.
 ```
 
-http-only : XSS 방어
-secure: HTTPS만
-same-site: 
-
-앞으로 사용자는 전달받은 쿠키를 통해 세션 인증/인가 과정을 수행할 수 있다.
+앞으로 사용자는 전달받은 쿠키를 통해 세션 인증/인가 과정을 수행할 수 있습니다.
 
 
 
 # 3️⃣ 세션 인증 및 인가
-앞에서 인증을 통해 세션을 발급하는 과정에 대해서 알아보았습니다.
