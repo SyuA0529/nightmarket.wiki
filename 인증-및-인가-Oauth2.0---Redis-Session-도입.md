@@ -544,10 +544,11 @@ public CookieSerializer cookieSerializer() {
     - SecurityContextHolder.setContext(loadedContext)
     - ThreadLocal에 저장
 
-4. 인증 필터 체인
-    - SecurityContextHolder의 인증 정보 확인으로 인증
+4. 인증
+    - SecurityContextHolder의 Authentication을 통해 인증 완료
 
-그런데 우리는 이 과정을 요청마다 매번 반복을 해야하고, 이를 각 API 마다 구현을 하면 중복, 책임분리 등의 문제가 발생하기 때문에
+
+그런데 이 과정을 요청마다 매번 반복을 해야하고, 이를 각 API 마다 구현을 하면 중복, 책임분리 등의 문제가 발생하기 때문에
 Interceptor를 통해 요청마다 해당 과정을 수행하도록 구현하기로 했습니다.
 
 ```java
