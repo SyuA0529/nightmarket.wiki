@@ -5,7 +5,6 @@
 
 ### ⚠️ 에러 메세지
 
-- `Caused by: java.io.NotSerializableException: store.nightmarket.domain.user.model.User`
 - `org.springframework.data.redis.serializer.SerializationException: Cannot serialize`
 
 
