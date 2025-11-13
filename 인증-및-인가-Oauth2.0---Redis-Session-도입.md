@@ -551,8 +551,43 @@ public CookieSerializer cookieSerializer() {
 그런데 이 과정을 요청마다 매번 반복을 해야하고, 이를 각 API 마다 구현을 하면 중복, 책임분리 등의 문제가 발생하기 때문에
 Interceptor를 통해 요청마다 해당 과정을 수행하도록 구현하기로 했습니다.
 
+- 실제 Redis에 저장된 SecurityContext
+```JSON
+"authentication":{
+	"authorities":[{"authority":"ROLE_BUYER"}],
+	"principal":{"userId":"ab920969-b742-4bce-82f0-5a984e472f7a","username":"kildong hong"}
+}
+```
+
+- SecurityContext역직렬화 클래스
 ```java
-@Slf4j
+public record SecurityContext(
+	Authentication authentication
+) {
+
+	public record Authentication(
+		List<Authority> authorities,
+		Principal principal
+	) {
+
+		public record Authority(
+			String authority
+		) {
+		}
+
+		public record Principal(
+			String userId,
+			String username
+		) {
+		}
+
+	}
+
+}
+```
+
+- 인터셉터
+```java
 @Component
 public class AuthorizationInterceptor implements HandlerInterceptor {
 
@@ -563,68 +598,51 @@ public class AuthorizationInterceptor implements HandlerInterceptor {
 	public boolean preHandle(HttpServletRequest request,
 		HttpServletResponse response,
 		Object handler) throws Exception {
-
-		if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
-			response.setStatus(HttpServletResponse.SC_OK);
+                 
+                // CORS로 인해 OPTION 요청 시 핸들링하지 않음
+		if (HttpMethod.OPTIONS.matches(request.getMethod())) {
+			response.setStatus(HttpStatus.OK.value());
 			return false;
 		}
-
+                
+                // SessionRepositoryFilter가 세션복원을 한것을 얻음
 		HttpSession session = request.getSession(false);
 		if (session == null) {
-			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-			log.info("session");
+			response.setStatus(HttpStatus.UNAUTHORIZED.value());
 			return false;
 		}
-
+                
+                //SPRING_SECURITY_CONTEXT가 없으면 안됨
 		Object sessionAttr = session.getAttribute(SESSION_KEY);
 		if (sessionAttr == null) {
-			response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-			log.info("securityContext");
+			response.setStatus(HttpStatus.UNAUTHORIZED.value());
 			return false;
 		}
-
+                
+                // SecurityContext정보를 parsing하여 인증 및 인가 수행
 		try {
 			String jsonString = objectMapper.writeValueAsString(sessionAttr);
+			SecurityContext securityContext = objectMapper.readValue(jsonString, SecurityContext.class);
 
-			JsonNode root = objectMapper.readTree(jsonString);
-			JsonNode authNode = root.path("authentication");
+			SecurityContext.Authentication auth = securityContext.authentication();
 
-			if (authNode.isMissingNode()) {
-				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-				log.info("authNode");
+			if (auth == null || auth.principal() == null) {
+				response.setStatus(HttpStatus.UNAUTHORIZED.value());
 				return false;
 			}
 
-			JsonNode principalNode = authNode.path("principal");
-			String userId;
-
-			if (principalNode.isTextual()) {
-				userId = principalNode.asText();
-			} else {
-				userId = principalNode.path("id").asText(null);
-			}
-
-			String role = null;
-			JsonNode authorities = authNode.path("authorities");
-
-			if (authorities.isArray() && !authorities.isEmpty()) {
-				for (JsonNode auth : authorities) {
-					if (auth.has("authority")) {
-						role = auth.path("authority").asText(null);
-						break;
-					}
-				}
-			}
+			String userId = auth.principal().userId();
+			String role = (auth.authorities() != null && !auth.authorities().isEmpty())
+				? auth.authorities().getFirst().authority()
+				: null;
 
 			if (userId == null) {
-				response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-				log.info("Not Exists UserId");
+				response.setStatus(HttpStatus.UNAUTHORIZED.value());
 				return false;
 			}
 
 			if (!"ROLE_BUYER".equals(role)) {
-				response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-				log.info("Role is Not Buyer");
+				response.setStatus(HttpStatus.FORBIDDEN.value());
 				return false;
 			}
 
@@ -632,10 +650,9 @@ public class AuthorizationInterceptor implements HandlerInterceptor {
 			return true;
 
 		} catch (Exception e) {
-			log.error("Error processing security context", e);
-			response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+			response.setStatus(HttpStatus.UNAUTHORIZED.value());
 			response.setContentType("application/json");
-			response.getWriter().write("{\"error\":\"Internal server error\"}");
+			response.getWriter().write("{\"error\":\"Invalid session data\"}");
 			return false;
 		}
 	}
